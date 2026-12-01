@@ -196,7 +196,7 @@ export const FORM_NAMES = {
   REPORT_CROSS_BU_EMPLOYEE_PO_HOURS: 'Cross-BU Employee & PO Hours',
   // Net-new report — must match the Form Master row exactly (same caveat as the Cross-BU entry
   // above). The route uses allowIfNoFormsMapped, same as Cross-BU / Team Lead reports.
-  REPORT_WORK_LOG_SYNC_COMPARISON: 'Work Log Sync Comparison',
+  REPORT_WORK_LOG_SYNC_COMPARISON: 'Employee Work Detailed Report',
   // Guessed name — brand new report (backend spec dated 2026, GET /reports/employee-role-bu-mapping
   // confirmed ready). Confirm against the real GET /roles/forms response once a Form Master row
   // is seeded — the route below uses allowIfNoFormsMapped so it still works by direct link before

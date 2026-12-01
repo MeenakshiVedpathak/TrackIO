@@ -189,30 +189,34 @@ const WorkLogSyncComparisonReport = () => {
   const optionsParams = useMemo(() => (periodParams ? { ...periodParams, buId: ALL_BUS } : undefined), [periodParams]);
   const { data: options = {}, isFetching: optionsLoading } = useWorkLogSyncComparisonFilterOptions(optionsParams);
 
-  // filter-options' employees carry no BU, so when an Entity/BU is picked the list is intersected
-  // with the employee master scoped to that Entity/BU (same scope EmployeeList's filter uses).
+  // Employee dropdown lists EVERY active employee the login can see (employee master, narrowed by
+  // the picked Entity/BU — same scope EmployeeList's filter uses), not only the ones who have work
+  // logs in the period. With no Entity/BU picked, employees from filter-options that aren't in the
+  // active list (e.g. inactive but logged in this period) are added too.
   const buScopeActive = entityIds.length > 0 || buValue.length > 0;
   const employeeScope = useMemo(
-    () => ({ entityIds: buValue.length ? [] : entityIds, businessUnitIds: buValue }),
-    [entityIds, buValue]
+    () => (buScopeActive
+      ? { entityIds: buValue.length ? [] : entityIds, businessUnitIds: buValue }
+      : { entityIds: [], businessUnitIds: [] }),
+    [buScopeActive, entityIds, buValue]
   );
-  const { data: scopedEmployees, isFetching: scopedEmployeesLoading } = useActiveEmployees(
-    undefined,
-    buScopeActive ? employeeScope : { entityIds: [], businessUnitIds: [] }
-  );
-  const scopedEmployeeIdSet = useMemo(
-    () => (buScopeActive && Array.isArray(scopedEmployees) ? new Set(scopedEmployees.map((e) => String(e.id))) : null),
-    [buScopeActive, scopedEmployees]
-  );
-  const employeeOptions = useMemo(
-    () => (options.employees ?? [])
-      .filter((e) => !scopedEmployeeIdSet || scopedEmployeeIdSet.has(String(e.id)))
-      .map((e) => ({
-        value: String(e.id),
-        label: e.employee_code ? `${e.name} (${e.employee_code})` : e.name,
-      })),
-    [options.employees, scopedEmployeeIdSet]
-  );
+  const { data: scopedEmployees, isFetching: scopedEmployeesLoading } = useActiveEmployees(undefined, employeeScope);
+  const employeeOptions = useMemo(() => {
+    const seen = new Map();
+    (Array.isArray(scopedEmployees) ? scopedEmployees : []).forEach((e) => {
+      const name = e.full_name ?? e.name;
+      seen.set(String(e.id), e.employee_code ? `${name} (${e.employee_code})` : name);
+    });
+    if (!buScopeActive) {
+      (options.employees ?? []).forEach((e) => {
+        if (!seen.has(String(e.id))) {
+          seen.set(String(e.id), e.employee_code ? `${e.name} (${e.employee_code})` : e.name);
+        }
+      });
+    }
+    return Array.from(seen, ([value, label]) => ({ value, label }))
+      .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+  }, [scopedEmployees, options.employees, buScopeActive]);
   const clientOptions = useMemo(
     () => (options.clients ?? []).map((c) => ({ value: String(c.id), label: c.name })),
     [options.clients]
@@ -253,7 +257,7 @@ const WorkLogSyncComparisonReport = () => {
     });
   };
   const optionsLoaded = !!options.employees;
-  useEffect(() => { if (optionsLoaded) prune(setEmployeeIds, employeeOptions); }, [optionsLoaded, employeeOptions]);
+  useEffect(() => { if (optionsLoaded && Array.isArray(scopedEmployees) && !scopedEmployeesLoading) prune(setEmployeeIds, employeeOptions); }, [optionsLoaded, scopedEmployees, scopedEmployeesLoading, employeeOptions]);
   useEffect(() => { if (optionsLoaded) prune(setClientIds, clientOptions); }, [optionsLoaded, clientOptions]);
   useEffect(() => { if (optionsLoaded) prune(setProjectIds, projectOptions); }, [optionsLoaded, projectOptions]);
   useEffect(() => { if (optionsLoaded) prune(setServicePoIds, servicePoOptions); }, [optionsLoaded, servicePoOptions]);
@@ -361,12 +365,12 @@ const WorkLogSyncComparisonReport = () => {
     setExportingFormat(format);
     try {
       const { blob, filename } = await workLogSyncComparisonApi.download(filterParams, format);
-      // Month filter -> put the month name in the file name, e.g. "Work Log Sync Comparison - November 2026.xlsx".
+      // Month filter -> put the month name in the file name, e.g. "Employee Work Detailed Report - November 2026.xlsx".
       let name = filename;
       if (filterParams.month && filterParams.year) {
         const ext = (filename.match(/\.[a-z0-9]+$/i)?.[0]) || (format === 'csv' ? '.csv' : '.xlsx');
         const monthName = new Date(filterParams.year, filterParams.month - 1, 1).toLocaleString('en-US', { month: 'long' });
-        name = `Work Log Sync Comparison - ${monthName} ${filterParams.year}${ext}`;
+        name = `Employee Work Detailed Report - ${monthName} ${filterParams.year}${ext}`;
       }
       downloadBlob(blob, name);
     } catch (err) {
@@ -567,7 +571,7 @@ const WorkLogSyncComparisonReport = () => {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
-        title="Work Log Sync Comparison"
+        title="Employee Work Detailed Report"
         description={periodLabel ?? 'Hours logged before sync next to the official hours after the monthly cap.'}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -627,7 +631,7 @@ const WorkLogSyncComparisonReport = () => {
             options={employeeOptions}
             value={employeeIds}
             onValueChange={setEmployeeIds}
-            placeholder={(optionsLoading && !optionsLoaded) || (buScopeActive && scopedEmployeesLoading) ? 'Loading…' : 'All Employees'}
+            placeholder={scopedEmployeesLoading && employeeOptions.length === 0 ? 'Loading…' : 'All Employees'}
             searchPlaceholder="Search employee..."
             className={SELECT_CLASS}
           />

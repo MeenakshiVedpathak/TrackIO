@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -6,8 +6,11 @@ import { z } from 'zod';
 import { Eye, EyeOff, IdCard, Lock, Users, Briefcase, ClipboardList, Building2, Info } from 'lucide-react';
 import { useEmployee, useCreateEmployee, useUpdateEmployee, useAssignableTeamLeads } from '@/hooks/useEmployees';
 import { useRoles } from '@/hooks/useRoles';
+import { useAuth } from '@/hooks/useAuth';
+import { useSelectableBusinessUnits } from '@/hooks/useSelectableBusinessUnits';
 import { useNotification } from '@/hooks/useNotification';
 import { extractApiError } from '@/services/apiClient';
+import { getSelectableBuOptions } from '@/utils/hrBusinessUnits';
 import { employeeBaseFields, employeePasswordField, todayIsoDate, nextDayIsoDate, refineEmploymentDates } from '@/constants/employeeFormSchema';
 import { ROUTES } from '@/constants/routes';
 import { ROLE_NAMES } from '@/constants/roleHierarchy';
@@ -20,6 +23,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { MultiSelect } from '@/components/ui/multi-select';
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter,
 } from '@/components/ui/sheet';
@@ -83,6 +87,16 @@ const EmployeeForm = () => {
   const updateMutation = useUpdateEmployee(id);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // HR-only Business Unit / Sub-BU rule on Create. Every other role never reaches this block.
+  const { role: actorRoleName } = useAuth();
+  const isHrCreate = !isEdit && actorRoleName === ROLE_NAMES.HR;
+  const { units: hrBuUnits } = useSelectableBusinessUnits();
+  const hrBuOptions = useMemo(() => getSelectableBuOptions(hrBuUnits), [hrBuUnits]);
+  const [hrBuIds, setHrBuIds] = useState([]);
+  const [hrBuError, setHrBuError] = useState(null);
+  // With exactly one selectable option there is nothing to choose: it is always the selection.
+  const effectiveHrBuIds = hrBuOptions.length === 1 ? [hrBuOptions[0].value] : hrBuIds;
 
   const allRoles = rolesData?.data ?? [];
   // Every row in Employee Master IS an employee, so plain Employee is the mandatory baseline
@@ -216,6 +230,13 @@ const EmployeeForm = () => {
       // from Employee List's "Map Roles & Business Units" table action.
       if (employeeRoleId != null) clean.role_ids = [employeeRoleId];
     }
+    if (isHrCreate && hrBuOptions.length > 0) {
+      if (effectiveHrBuIds.length === 0) {
+        setHrBuError('Please select the Business Unit / Sub-BU for this employee');
+        return;
+      }
+      clean.business_unit_ids = effectiveHrBuIds.map(Number);
+    }
     if (primary_manager_employee_id) {
       clean.primary_manager_employee_id = primary_manager_employee_id;
     }
@@ -229,7 +250,13 @@ const EmployeeForm = () => {
         success(isEdit ? 'Employee updated successfully.' : 'Employee created successfully.');
         handleClose();
       },
-      onError: (err) => showError(extractApiError(err)),
+      onError: (err) => {
+        if (err?.response?.data?.code === 'HR_BUSINESS_UNIT_REQUIRED') {
+          setHrBuError(extractApiError(err));
+          return;
+        }
+        showError(extractApiError(err));
+      },
     });
   };
 
@@ -408,6 +435,29 @@ const EmployeeForm = () => {
 
                   </div>
                 </div>
+
+                {isHrCreate && hrBuOptions.length === 1 && (
+                  <div className="space-y-1">
+                    <span className="flex h-4 items-center text-[11px] text-muted-foreground font-medium">Business Unit / Sub-BU</span>
+                    <div className="flex h-[clamp(1.875rem,2vw,2.25rem)] items-center rounded-md border border-gray-200 bg-muted/40 px-3 text-[clamp(0.75rem,0.85vw,0.875rem)]">
+                      {hrBuOptions[0].label}
+                    </div>
+                  </div>
+                )}
+                {isHrCreate && hrBuOptions.length > 1 && (
+                  <div className="space-y-1">
+                    <span className="flex h-4 items-center text-[11px] text-muted-foreground font-medium"><span className="text-destructive mr-0.5">*</span> Business Unit / Sub-BU</span>
+                    <MultiSelect
+                      options={hrBuOptions}
+                      value={hrBuIds}
+                      onValueChange={(next) => { setHrBuIds(next); setHrBuError(null); }}
+                      placeholder="Select Business Unit / Sub-BU"
+                      searchPlaceholder="Search Business Unit / Sub-BU..."
+                      className={cn('h-[clamp(1.875rem,2vw,2.25rem)] text-[clamp(0.75rem,0.85vw,0.875rem)] border-gray-200', hrBuError && 'border-destructive')}
+                    />
+                    {hrBuError && <p className="text-[10px] font-medium text-destructive">{hrBuError}</p>}
+                  </div>
+                )}
 
                 {/* Account Group — every Employee IS the login account now. Roles/Business Units
                     are no longer picked here; every new employee is created with the plain

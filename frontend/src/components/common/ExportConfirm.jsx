@@ -107,6 +107,12 @@ export const ExportConfirmProvider = ({ children }) => {
           aria-label={options?.title}
           // Radix would focus the first control (Cancel); land on Export so Enter confirms.
           onOpenAutoFocus={(e) => { e.preventDefault(); confirmButtonRef.current?.focus(); }}
+          // When the export was picked from a DropdownMenu, the menu hands focus back to its
+          // trigger button just AFTER this popover opens — Radix read that as "focus moved
+          // outside" and closed the popover before it could be clicked. Focus moving away never
+          // closes it; a real click outside, Escape or Cancel still do.
+          onFocusOutside={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
           // One compact row (icon · text · buttons) — wide and short, so it sits under a toolbar
           // button without pushing a tall card over the content below.
           className="flex w-auto max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-lg px-2.5 py-2"

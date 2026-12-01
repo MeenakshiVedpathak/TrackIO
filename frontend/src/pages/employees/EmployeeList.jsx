@@ -28,6 +28,7 @@ import { formatProjectManagerAssignmentError } from '@/utils/projectManagerError
 import { buildPath, ROUTES } from '@/constants/routes';
 import { formatDate, getInitials } from '@/utils/formatters';
 import { cn } from '@/utils/cn';
+import { getSelectableBuOptions } from '@/utils/hrBusinessUnits';
 import DataTable from '@/components/common/DataTable';
 import BusinessUnitFilter from '@/components/common/BusinessUnitFilter';
 import EntityFilter from '@/components/common/EntityFilter';
@@ -80,6 +81,9 @@ const columnHelper = createColumnHelper();
 // nearest scrolling ancestor, so an extra overflow div around the Table would break it.
 const STICKY_HEAD = 'sticky top-0 z-10 bg-background';
 
+const OWN_HR_RECORD_MESSAGE = "You cannot edit your own record. Ask an admin.";
+const OWN_HR_MAPPING_BANNER = "You cannot change your own roles or Business Units. Ask another admin to update your mapping.";
+const OWN_HR_PO_BANNER = "You cannot change your own Service PO mapping. Ask another admin to update it.";
 const OWN_MAPPING_BLOCKED_MESSAGE = "You can't change your own roles, Business Units or Service POs. Ask another admin to update your mapping.";
 
 // Sentinel for the mapping dialog's own Entity filter (local to this dialog — narrows which rows
@@ -113,6 +117,8 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
   const saveServicePoMutation = useSaveEmployeeServicePOMapping(employee?.id);
   const { data: mappings, isLoading: mappingsLoading } = useEmployeeMappings(employee?.id);
   const { employee: currentEmployee } = useAuth();
+  // HR viewing their OWN record: everything in this dialog is read-only (see the banners below).
+  const isOwnHrRecord = actorRoleName === ROLE_NAMES.HR && currentEmployee?.id != null && String(currentEmployee.id) === String(employee?.id);
   // A BU Admin editing THEIR OWN record, who holds NO other role, can't unmap a BU (nothing else to
   // fall back on — it would strip their own BU Admin access; the backend refuses it too). When they
   // also hold another role (e.g. Project Manager), unmapping a BU only removes it for those OTHER
@@ -447,6 +453,7 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
   const isSaving = updateMutation.isPending || saveServicePoMutation.isPending;
 
   const handleSave = async () => {
+    if (isOwnHrRecord) return;
     const roleIds = employeeRoleId != null && !selectedRoleIds.includes(employeeRoleId)
       ? [...selectedRoleIds, employeeRoleId]
       : selectedRoleIds;
@@ -477,6 +484,10 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
       success(`Roles, Business Units${showServicePoSection ? ' & Service PO mapping' : ''} updated for ${employee.full_name}.`);
       onOpenChange(false);
     } catch (err) {
+      if (err?.response?.data?.code === 'SELF_MAPPING_NOT_ALLOWED') {
+        showError(extractApiError(err));
+        return;
+      }
       showError(formatProjectManagerAssignmentError(err));
     }
   };
@@ -504,6 +515,9 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
             PO Admin got checked) only while showServicePoSection is true — the Dialog's own
             max-w-5xl above only widens when this does, so three columns actually gets the room a
             plain 3-column split of the original max-w-3xl never would. */}
+        {isOwnHrRecord && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">{OWN_HR_MAPPING_BANNER}</div>
+        )}
         <div className={cn('grid grid-cols-1 gap-4', showServicePoSection ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)]' : 'md:grid-cols-2')}>
           <div className="space-y-1.5 min-w-0 rounded-lg border p-3">
             <div className="flex items-center gap-2">
@@ -537,7 +551,7 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
                       <TableCell>
                         <Checkbox
                           checked={r.id === employeeRoleId ? true : selectedRoleIds.includes(r.id)}
-                          disabled={r.id === employeeRoleId || !isRoleAssignableByActor(r.role_name)}
+                          disabled={isOwnHrRecord || r.id === employeeRoleId || !isRoleAssignableByActor(r.role_name)}
                           onCheckedChange={() => toggleRole(r.id)}
                         />
                       </TableCell>
@@ -600,7 +614,7 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
                       <TableCell>
                         <Checkbox
                           checked={selectedBuIds.includes(bu.id)}
-                          disabled={lockedBuIds.includes(bu.id)}
+                          disabled={isOwnHrRecord || lockedBuIds.includes(bu.id)}
                           onCheckedChange={() => toggleBu(bu.id)}
                         />
                       </TableCell>
@@ -653,6 +667,9 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
               </button>
             </div>
             <p className="text-xs text-muted-foreground">Choose the Service POs this employee is mapped to, and mark PM where applicable</p>
+            {isOwnHrRecord && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">{OWN_HR_PO_BANNER}</div>
+            )}
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-[clamp(0.875rem,1vw,1rem)] w-[clamp(0.875rem,1vw,1rem)] text-muted-foreground" />
               <Input
@@ -722,7 +739,7 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
                       return (
                       <TableRow key={po.id}>
                         <TableCell>
-                          <Checkbox checked={isMapped} onCheckedChange={() => togglePo(po.id)} />
+                          <Checkbox checked={isMapped} disabled={isOwnHrRecord} onCheckedChange={() => togglePo(po.id)} />
                         </TableCell>
                         <TableCell>
                           <TruncatedCell
@@ -740,7 +757,7 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
                           {!isCentralised && (
                             <Checkbox
                               checked={selectedPmPoIds.includes(po.id)}
-                              disabled={!isMapped}
+                              disabled={isOwnHrRecord || !isMapped}
                               onCheckedChange={() => togglePmPo(po.id)}
                               title={isMapped ? 'Set as Project Manager for this Service PO' : 'Map this Service PO first'}
                             />
@@ -794,12 +811,14 @@ const RoleBuMappingDialog = ({ employee, actorRoleName, allRoles, rolesLoading, 
         </div>
         <DialogFooter className="shrink-0">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isSaving}>
-            Cancel
+            {isOwnHrRecord ? 'Close' : 'Cancel'}
           </Button>
-          <Button size="sm" onClick={handleSave} disabled={isSaving || mappingsLoading}>
-            {isSaving && <Spinner className="mr-1.5 h-3.5 w-3.5 text-current" />}
-            {isSaving ? 'Saving…' : 'Save'}
-          </Button>
+          {!isOwnHrRecord && (
+            <Button size="sm" onClick={handleSave} disabled={isSaving || mappingsLoading}>
+              {isSaving && <Spinner className="mr-1.5 h-3.5 w-3.5 text-current" />}
+              {isSaving ? 'Saving…' : 'Save'}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1185,6 +1204,7 @@ const EmployeeList = () => {
     const names = new Set(
       units
         .map((bu) => {
+          if (bu.entity_name) return bu.entity_name;
           const rootId = bu.parent_business_unit_id ?? bu.id;
           const entityId = entityIdByBuId.get(String(rootId));
           return entityId != null ? entityNameById.get(String(entityId)) : null;
@@ -1253,10 +1273,20 @@ const EmployeeList = () => {
   const [previewLimit, setPreviewLimit] = useState(5);
 
   const { role: actorRoleName, employee: currentEmployee } = useAuth();
+  // HR-only Business Unit / Sub-BU rule for Excel import: one selectable option means blank BU
+  // columns are auto-assigned, several mean every row needs one. Every other role is unaffected.
+  const isHrImport = actorRoleName === ROLE_NAMES.HR;
+  const hrImportOptions = useMemo(() => getSelectableBuOptions(selectableBuUnits), [selectableBuUnits]);
   // A BU Admin may not change their OWN roles, Business Units or Service POs — the Map action is
   // disabled on their own row (and the dialog never opens for it). The backend enforces the same.
   const isOwnMappingBlocked = useCallback(
     (emp) => actorRoleName === ROLE_NAMES.BU_ADMIN
+      && currentEmployee?.id != null
+      && String(emp?.id) === String(currentEmployee.id),
+    [actorRoleName, currentEmployee?.id]
+  );
+  const isOwnHrRecord = useCallback(
+    (emp) => actorRoleName === ROLE_NAMES.HR
       && currentEmployee?.id != null
       && String(emp?.id) === String(currentEmployee.id),
     [actorRoleName, currentEmployee?.id]
@@ -1329,14 +1359,22 @@ const EmployeeList = () => {
               <Eye className="h-3 w-3" />
             </Button>
             {canManageEmployees && !protectedRow && (
-              <Button
-                size="sm"
-                title="Edit"
-                onClick={() => navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: row.original.id }))}
-                className="h-6 w-6 p-0 bg-blue-500 hover:bg-blue-600 text-white rounded transition-colors"
-              >
-                <Pencil className="h-3 w-3" />
-              </Button>
+              isOwnHrRecord(row.original) ? (
+                <span title={OWN_HR_RECORD_MESSAGE} className="inline-flex cursor-not-allowed">
+                  <Button size="sm" disabled aria-label={OWN_HR_RECORD_MESSAGE} className="h-6 w-6 p-0 bg-blue-500 text-white rounded">
+                    <Pencil className="h-3 w-3" />
+                  </Button>
+                </span>
+              ) : (
+                <Button
+                  size="sm"
+                  title="Edit"
+                  onClick={() => navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: row.original.id }))}
+                  className="h-6 w-6 p-0 bg-blue-500 hover:bg-blue-600 text-white rounded transition-colors"
+                >
+                  <Pencil className="h-3 w-3" />
+                </Button>
+              )
             )}
             {isHR && !protectedRow && (
               isOwnMappingBlocked(row.original) ? (
@@ -1493,6 +1531,45 @@ const EmployeeList = () => {
   // above), so a multi-BU employee's exported file has several rows for that one employee and
   // isn't a drop-in re-import template; only this single-row-per-employee sample format is.
   const handleDownloadSample = () => {
+    // Fake example rows showing how to map several BUs / Sub-BUs (one example per pattern).
+    const sampleBuRow = (letter, businessUnits, subBu, description) => ({
+      'Employee Code': `EMP-SAMPLE-${letter}`,
+      'Full Name': `Sample Employee ${letter}`,
+      'Designation': description,
+      'Total Experience': 3,
+      'Company Experience': 1,
+      'Email ID': `sample.employee.${letter.toLowerCase()}@example.com`,
+      'Resource Description': 'Sample row',
+      'Payroll Entity': 'GTT India Pvt Ltd',
+      'Location': 'Pune',
+      'Sub Location': 'Hinjewadi',
+      'Original Entity': 'GTT Client Entity',
+      'Date of Joining': '2024-01-01',
+      'Date of Leaving': '',
+      'Business Units': businessUnits,
+      'Entity Name': '',
+      'Sub BU': subBu,
+    });
+    const sampleBuRows = [
+      sampleBuRow('A', 'Finance BU', '', 'One BU, no Sub-BU'),
+      sampleBuRow('B', 'Delivery BU', 'Delivery Sub BU 1', 'One BU, one Sub-BU'),
+      sampleBuRow('C', 'Delivery BU', 'Delivery Sub BU 1, Delivery Sub BU 2', 'One BU, several Sub-BUs'),
+      sampleBuRow('D', 'Delivery BU, Finance BU Parent', 'Delivery Sub BU 1, Finance Sub BU 1', 'Several BUs, each with a Sub-BU'),
+      sampleBuRow('E', 'Delivery BU, Finance BU', 'Delivery Sub BU 1', 'Several BUs, one without Sub-BU'),
+      sampleBuRow('F', 'Delivery BU -> Delivery Sub BU 1, Finance BU Parent -> Finance Sub BU 1', '', 'Parent -> Sub style'),
+    ];
+    const howToFillLines = [
+      'How to fill the Business Units and Sub BU columns',
+      '',
+      '- Business Units: type the Business Unit name. For MORE THAN ONE BU, separate the names with a comma, for example: AntWorks, JCB',
+      '- Sub BU: type the Sub-BU name. For MORE THAN ONE Sub-BU, separate the names with a comma, for example: Product Engineering, JCB-B',
+      '- If a Business Unit has Sub-BUs, at least one of its Sub-BUs is required. If you list two BUs that both have Sub-BUs, give at least one Sub-BU for each of them.',
+      '- A Sub-BU is matched only among the Sub-BUs of the BUs written on the same row.',
+      '- Alternative: write Parent -> Sub inside "Business Units" (for example: AntWorks -> Product Engineering, JCB -> JCB-B) and leave "Sub BU" blank.',
+      '- Entity Name: fill it only when the same BU name exists under more than one Entity. One Entity per row applies to every BU on that row.',
+      '- For HR with several BUs/Sub-BUs: Business Units (and Sub BU where needed) is mandatory on every row. For HR with a single BU/Sub-BU: leave both blank and the employee is added to it automatically.',
+      '- Do not use semicolons, slashes or line breaks as separators. Only a comma works.',
+    ];
     const ws = XLSX.utils.json_to_sheet([
       // Row 1: a Business Unit with no Sub-BUs — Sub BU stays blank.
       {
@@ -1554,9 +1631,11 @@ const EmployeeList = () => {
         'Entity Name': 'Entity 1',
         'Sub BU': '',
       },
+      ...sampleBuRows,
     ]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Employees");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(howToFillLines.map((line) => [line])), "How to fill BU");
     XLSX.writeFile(wb, "employee_sample.xlsx");
   };
 
@@ -1632,7 +1711,10 @@ const EmployeeList = () => {
     status: statusFilter,
     ...(roleFilter !== 'all' && { role_id: roleFilter }),
     ...(employeeFilterIds.length > 0 && { employeeIds: employeeFilterIds.join(',') }),
-    ...(isBuFiltered && { businessUnitIds: buIds.join(',') }),
+    // Same BU scoping as the on-screen list (a BU-scoped login gets its own BUs).
+    ...(isBuFiltered
+      ? { businessUnitIds: buIds.join(',') }
+      : (!isCrossBu && ownBuIds.length > 0 ? { businessUnitIds: ownBuIds.join(',') } : {})),
     ...(isEntityFiltered && { entityIds: entityIds.join(',') }),
     ...(debouncedSearch && debouncedSearch.length >= 3 && { search: debouncedSearch }),
   });
@@ -1640,7 +1722,7 @@ const EmployeeList = () => {
   // The real backend caps `limit` at 200 per request (bakend/src/validations/employeeValidation.js)
   // and rejects anything higher outright, so exports/print page through it instead of asking for
   // everything in one call.
-  const EXPORT_PAGE_LIMIT = 200;
+  const EXPORT_PAGE_LIMIT = 100; // backend utils/pagination.js MAX_LIMIT
 
   const fetchAllEmployeesForExport = async (filterParams) => {
     const all = [];
@@ -1726,7 +1808,7 @@ const EmployeeList = () => {
       success("Exported to Excel successfully");
     } catch (error) {
       console.error("Excel Export Error:", error);
-      showError("Failed to export Excel");
+      showError(`Failed to export Excel: ${extractApiError(error)}`);
     }
   };
 
@@ -1765,7 +1847,7 @@ const EmployeeList = () => {
       success("Exported to PDF successfully");
     } catch (error) {
       console.error("PDF Export Error:", error);
-      showError("Failed to export PDF");
+      showError(`Failed to export PDF: ${extractApiError(error)}`);
     }
   };
 
@@ -1828,7 +1910,7 @@ const EmployeeList = () => {
       }, 250);
     } catch (error) {
       console.error("Print Error:", error);
-      showError("Failed to print");
+      showError(`Failed to print: ${extractApiError(error)}`);
     }
   };
 
@@ -2139,6 +2221,19 @@ const EmployeeList = () => {
         <Card className="shadow-sm">
           <CardHeader className="pb-3 border-b bg-muted/20">
             <CardTitle className="text-lg font-medium text-slate-800">Preview Import Data</CardTitle>
+            <p className="pt-1 text-xs text-muted-foreground">
+              Need several Business Units or Sub-BUs? Separate them with a comma. See the &apos;How to fill BU&apos; sheet in the sample file.
+            </p>
+            {isHrImport && hrImportOptions.length === 1 && (
+              <p className="pt-1 text-xs text-muted-foreground">
+                Business Unit is optional. Employees are added to {hrImportOptions[0].label}.
+              </p>
+            )}
+            {isHrImport && hrImportOptions.length > 1 && (
+              <p className="pt-1 text-xs text-muted-foreground">
+                Business Unit (and Sub BU, where the BU has Sub-BUs) is required on every row.
+              </p>
+            )}
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-auto max-h-[min(518px,60vh)]">
@@ -2208,7 +2303,7 @@ const EmployeeList = () => {
             onSortingChange={(s) => { setSorting(s); setPage(1); }}
             onPageChange={setPage}
             onPageSizeChange={(s) => { setLimit(s); setPage(1); }}
-            onRowClick={canManageEmployees ? (row) => { if (!isProtectedSuperAdmin(row)) navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: row.id })); } : undefined}
+            onRowClick={canManageEmployees ? (row) => { if (!isProtectedSuperAdmin(row) && !isOwnHrRecord(row)) navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: row.id })); } : undefined}
           />
 
           {/* Mobile — compact card list instead of the frozen-column table, same data/handlers. */}
@@ -2234,7 +2329,7 @@ const EmployeeList = () => {
                       'flex items-center gap-3 rounded-xl border bg-white p-3 shadow-sm transition-colors',
                       canManageEmployees && !isProtectedSuperAdmin(emp) && 'active:bg-slate-50'
                     )}
-                    onClick={canManageEmployees && !isProtectedSuperAdmin(emp) ? () => navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: emp.id })) : undefined}
+                    onClick={canManageEmployees && !isProtectedSuperAdmin(emp) && !isOwnHrRecord(emp) ? () => navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: emp.id })) : undefined}
                   >
                     <Avatar className="h-10 w-10 shrink-0">
                       <AvatarFallback>{getInitials(emp.full_name)}</AvatarFallback>
@@ -2266,7 +2361,7 @@ const EmployeeList = () => {
                           <Eye className="h-4 w-4" /> View Details
                         </DropdownMenuItem>
                         {isHR && !isProtectedSuperAdmin(emp) && canManageEmployees && (
-                          <DropdownMenuItem onClick={() => navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: emp.id }))}>
+                          <DropdownMenuItem disabled={isOwnHrRecord(emp)} title={isOwnHrRecord(emp) ? OWN_HR_RECORD_MESSAGE : undefined} onClick={isOwnHrRecord(emp) ? undefined : () => navigate(buildPath(ROUTES.EMPLOYEE_EDIT, { id: emp.id }))}>
                             <Pencil className="h-4 w-4" /> Edit Employee
                           </DropdownMenuItem>
                         )}

@@ -1,6 +1,6 @@
 import apiClient, { explicitBuScope } from '@/services/apiClient';
 
-// Work Log Sync Comparison — one row per work log entry with the hours the employee logged
+// Employee Work Detailed Report — one row per work log entry with the hours the employee logged
 // (before sync) next to the official timesheet hours after the monthly cap (after sync).
 //   GET /reports/work-log-sync-comparison                 -> { data: { period, totals, records[] }, meta }
 //   GET /reports/work-log-sync-comparison/filter-options  -> { data: { employees, clients, ... } }
@@ -50,7 +50,7 @@ export const workLogSyncComparisonApi = {
       const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
       const plain = /filename="?([^";]+)"?/i.exec(disposition);
       const ext = format === 'csv' ? 'csv' : 'xlsx';
-      const filename = (encoded && decodeURIComponent(encoded[1])) || plain?.[1] || `Work Log Sync Comparison.${ext}`;
+      const filename = (encoded && decodeURIComponent(encoded[1])) || plain?.[1] || `Employee Work Detailed Report.${ext}`;
       return { blob: res.data, filename };
     } catch (err) {
       throw await unwrapBlobError(err);
